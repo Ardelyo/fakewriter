@@ -1,28 +1,32 @@
-import customtkinter as ctk
+import ctypes
+import os
 import sys
-import threading
-import keyboard
-from core.keyboard_hook import KeyboardHook
+
+from core import config, win32
+from core.engine import Engine
 from gui.main_window import MainWindow
 
+
 def main():
-    # Initialize Hook
-    hook = KeyboardHook()
+    os.chdir(os.path.dirname(os.path.abspath(__file__)))
+    if win32.already_running():
+        ctypes.windll.user32.MessageBoxW(
+            None, "FakeWriter is already running.\nPress Shift + your hotkey (Shift+F12) to show it.", "FakeWriter", 0x40)
+        return 0
+    cfg = config.load()
+    engine = Engine(win32.Sender(), win32.foreground, cfg.settings)
+    app = MainWindow(engine, cfg)
+    hook = win32.KeyboardHook(engine, app.hotkey_pressed, cfg.hotkey)
+    app.hook = hook
     hook.start()
-    
-    # Initialize GUI
-    app = MainWindow()
-    
-    # Run App
+    engine.start_thread()
     try:
         app.mainloop()
-    except KeyboardInterrupt:
-        pass
     finally:
         hook.stop()
-        # keyboard library sometimes needs a cleanup
-        keyboard.unhook_all()
-        sys.exit(0)
+        engine.shutdown()
+    return 0
+
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
