@@ -50,13 +50,13 @@ def case(name, text, keys, want, **kw):
 
 
 results, hot = [], []
-e = Engine(win32.Sender(), win32.foreground)
+e = Engine(win32.Sender(), win32.foreground, clicked=win32.clicked_window, held=win32.shortcut_held)
 hook = win32.KeyboardHook(e, hot.append); hook.start(); e.start_thread()
 u.FindWindowW.restype = win32.w.HWND
-A, BS, LEFT, HOME, ESC, SHIFT, F12 = 65, 8, 0x25, 0x24, 0x1B, 0x10, 0x7B
+A, BS, ESC, SHIFT, F7 = 65, 8, 0x1B, 0x10, 0x76
 case("letters become the text", "The quick brown", [A] * 9, "The quick")
 case("Backspace deletes and rewinds", "abcdef", [A, A, A, BS, A, A], "abcd")
-case("Shift, Esc, F12 do not consume text", "abcdef", [A, SHIFT, ESC, F12, A], "ab")
+case("Shift, Esc, F7 do not consume text", "abcdef", [A, SHIFT, ESC, F7, A], "ab")
 case("emoji, accents, Japanese", "a\U0001F600é日", [A] * 4, "a\U0001F600é日")
 case("extra presses at the end do not leak", "Hi", [A] * 8, "Hi")
 case("many slips, still exact", "Hello wonderful world", [A] * 160, "Hello wonderful world",
@@ -65,6 +65,6 @@ text = "Saya mengetik kalimat ini, pelan-pelan saja. Lalu selesai."
 log = case("automatic, 150 WPM", text, [], text, drive=AUTO, profile=Profile(wpm=150, error_rate=0.1, rethink=0.05))
 print("     measured %.0f WPM, %d corrections" % (len(text) / 5 / ((log[-1][0] - log[1][0]) / 60),
       sum(len(b[1]) < len(a[1]) for a, b in zip(log, log[1:]))))
-print("PASS" if hot == [""] else "FAIL", "hotkey seen once", hot)
+print("PASS" if hot == ["main"] else "FAIL", "hotkey seen once", hot)
 if e.error: print("engine error:", e.error)
-hook.stop(); e.shutdown(); sys.stdout.flush(); os._exit(0 if all(results) and hot == [""] else 1)
+hook.stop(); e.shutdown(); sys.stdout.flush(); os._exit(0 if all(results) and hot == ["main"] else 1)

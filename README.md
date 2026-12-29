@@ -1,13 +1,13 @@
 # FakeWriter
 
-Prepare a text, then press any keys: the prepared text appears instead, one character per press, with the slips, corrections and uneven rhythm of a real person. It can also type by itself.
+Prepare a text or some code, then press any keys: the prepared text appears instead, with the slips, corrections and uneven rhythm of a real person. For tutorials, talks, lessons and film.
 
 ```
 You press:   a s d f g h j k l
 Appears:     T h e   q u i c k
 ```
 
-Windows 10 or later, Python 3.10+. Built with CustomTkinter; everything else talks to Windows directly.
+Windows 10 or later, Python 3.10+.
 
 ## Run
 
@@ -19,58 +19,94 @@ python -m venv .venv
 .venv\Scripts\python main.py
 ```
 
-Administrator rights are only needed when the *target* app itself runs as administrator.
+`python build.py` makes a zip that runs without Python.
 
 ## Use
 
-1. Paste or open a text. **Play** previews how it will look with the current settings.
-2. Click into the target window and press **F12**.
-3. Type anything.
+1. Paste or open a text. The line below it says what FakeWriter thinks it is and how long it takes. **Play** previews it.
+2. Click into the target window and press **F7**.
+3. Type anything, or set *Driven by* to *Itself*.
 
 | Key | Does |
 |---|---|
-| F12 | Start / pause (the key can be changed) |
-| Ctrl+F12 | Stop and rewind |
-| Shift+F12 | Show / hide the window |
+| F7 | Start, pause, continue (the key can be changed) |
+| Shift+F7 | Put the rest of this block on screen now |
+| Ctrl+F7 | Stop at once and give the keyboard back |
 
-Arrows, Esc, F-keys, Shift and shortcuts such as Ctrl+C keep working and never use up text. Extra presses after the end are swallowed until you pause for about a second, so nothing stray lands in the document.
+A click or arrow key in the target window pauses typing, because the cursor may have moved. Click back to the end of the typed text and press F7. A hidden window comes back through the green icon next to the clock.
 
-## Settings
+## Code
 
-**Rhythm.** *Your keys*: your own rhythm leads and the speed setting is only a ceiling. *Automatic*: types alone at the set WPM, corrections and pauses included. Real speed lands slightly below the setting.
+Editors add indentation, brackets and suggestions of their own, which ruins code that is typed key by key. **Set up VS Code for typing code** opens a separate VS Code with those helpers off. Your own VS Code is not changed; its theme and font are copied, its extensions are not.
 
-**Imperfection.** Clean, Careful, Natural, Sloppy, or your own mix:
+Line breaks bring their indentation along, thinking pauses fall at the start of a line, and names used before complete themselves now and then.
 
-- slips: neighbouring key, swapped letters, doubled letter, skipped letter, missed capital
-- noticed at once or a few letters later, then erased and retyped
-- words started, deleted and started again
-- slower same-finger reaches, capitals and symbols; pauses after punctuation and paragraphs; speed that drifts
-- *Typos left in* keeps a few unfixed. With it at "none", the result is always exactly your text.
+### Stops
 
-**Keys.** Your own Backspace really deletes, and typing continues from there (*Natural*), or is ignored (*Strict*). Use Shift+Enter for chat apps where Enter sends.
+Click a line number, and FakeWriter waits there until you press F7. Stops can also be written into the text as comments, which are never typed:
 
-**Where.** By default typing stays in the window where it started. Apps can also be allowed or excluded by name.
+```python
+#~ stop open the file
+#~ wrong: with opne(path) as f:
+with open(path) as f:
+    data = json.load(f)
+#~ run
+#~ pause 2
+```
 
-**Invisibility.** Status widget as pill, dot or off; hide the main window while typing; leave FakeWriter's windows out of recordings and screen shares.
+| Mark | Does |
+|---|---|
+| `stop` | Waits for F7. The name after it is a reminder for you |
+| `wrong:` | Types this instead of the next line, waits, then fixes it |
+| `run` | Waits with the keyboard and mouse free, so you can save and run |
+| `pause 2` | Waits two seconds |
 
-Settings are saved in `%APPDATA%\FakeWriter`. The text is not saved.
+Other languages use their own comment sign: `//~`, `/*~ */`, `<!--~ -->`, `{/*~ */}`. Plain text uses `#~`. Write `#~~` to really type `#~`. The Indonesian words `berhenti`, `salah:`, `jalankan` and `jeda` work too.
+
+## Who is typing
+
+| Typist | Speed | Backspace share |
+|---|---|---|
+| Two fingers | 25 WPM | about 9% |
+| Everyday | 50 WPM | about 6% |
+| Fast | 90 WPM | about 4% |
+
+The shares, the kinds of slips and the time it takes to notice them follow published studies of typing; sources are in [docs/rencana-v3.md](docs/rencana-v3.md) (Indonesian). *Composed* adds longer pauses and second thoughts. Code comes out slower than prose at the same setting, as it does for people.
+
+With *Typos left in text* at "none", the result is exactly your text, as long as the target app does not change it.
+
+## Tested
+
+| Target | Result |
+|---|---|
+| VS Code prepared by FakeWriter | Exact: 18 real files so far (Python, JS, TS, TSX, JSX, HTML, CSS, Go, YAML; up to 285 lines) with slips and random Backspaces |
+| VS Code with normal settings | Wrong: indentation and brackets are doubled. FakeWriter warns first |
+| Text box in Edge | Exact, prose and code |
+| CodeMirror 6 on a web page, default settings | Wrong for code: it adds brackets. FakeWriter warns first |
+| Windows Notepad | Exact, except that Notepad's own autocorrect fixes words such as "recieve" |
+
+JetBrains, Visual Studio, Word and Google Docs are not tested.
 
 ## Limits
 
 - "Invisible" means not visible on screen. The process is listed in Task Manager, and Windows marks the keystrokes as injected, which other software can read.
-- Autocorrect, auto-indent and auto-closing brackets in the target app can change the result. Turn them off there.
-- Games, virtual machines and remote desktops may ignore injected keys.
+- If a projector mirrors your screen, the audience sees the status dot. Extend the screen or turn the widget off.
+- FakeWriter cannot read the result back. Check the text after an interruption.
+- Administrator rights are only needed when the target app itself runs as administrator.
+- Settings are saved in `%APPDATA%\FakeWriter`. The text is not saved.
 
-## Code
+## Files
 
 ```
 core/humanizer.py   text -> human keystrokes (pure logic)
-core/engine.py      typing session: progress, Backspace, targeting
+core/script.py      language detection and stops
+core/engine.py      typing session: progress, stops, Backspace, targeting
+core/vscode.py      the separate VS Code
 core/win32.py       keyboard hook, key injection, window flags
 core/config.py      saved settings
-gui/                main window and status widget
+gui/                window, line numbers, status widget, tray icon
 tests/test_core.py  python -m pytest -n 4   (needs requirements-dev.txt)
-tests/live_check.py real hook and keys in its own test window
+tests/live_*.py     real keys in real windows, run by hand
 ```
 
 ---
