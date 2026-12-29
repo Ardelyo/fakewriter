@@ -8,18 +8,21 @@ from gui.main_window import MainWindow
 
 
 def main():
-    os.chdir(os.path.dirname(os.path.abspath(__file__)))
+    os.chdir(getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__))))
     if win32.already_running():
         ctypes.windll.user32.MessageBoxW(
-            None, "FakeWriter is already running.\nPress Shift + your hotkey (Shift+F12) to show it.", "FakeWriter", 0x40)
+            None, "FakeWriter is already running.\nLook for its green icon next to the clock.", "FakeWriter", 0x40)
         return 0
+    first_run = not os.path.exists(config.PATH)
     cfg = config.load()
-    engine = Engine(win32.Sender(), win32.foreground, cfg.settings)
-    app = MainWindow(engine, cfg)
+    engine = Engine(win32.Sender(), win32.foreground, cfg.settings, clicked=win32.clicked_window,
+                    held=win32.shortcut_held)
+    app = MainWindow(engine, cfg, first_run)
     hook = win32.KeyboardHook(engine, app.hotkey_pressed, cfg.hotkey)
     app.hook = hook
     hook.start()
     engine.start_thread()
+    app.start_tray()
     try:
         app.mainloop()
     finally:
