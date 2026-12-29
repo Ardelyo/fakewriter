@@ -1,200 +1,346 @@
+import os
+import queue
+from tkinter import filedialog
+
 import customtkinter as ctk
-import tkinter as tk
-import time
-import threading
-from core.state_manager import StateManager
-from gui.floating_widget import FloatingWidget
+
+from core import config, win32
+from core.engine import ACTIVE, AUTO, DONE, IDLE, KEYS, PAUSED, Settings
+from core.humanizer import CHAR, PRESETS, Profile, plan
+from gui.widget import COLORS, StatusWidget
+
+COUNTDOWN = 3
+
 
 class MainWindow(ctk.CTk):
-    def __init__(self):
+    def __init__(self, engine, cfg):
+        ctk.set_appearance_mode("Dark")
         super().__init__()
-        
-        self.state_manager = StateManager()
-        
-        # Window Setup
+        self.engine, self.cfg, self.hook = engine, cfg, None
+        self._hotkeys = queue.SimpleQueue()
+        self._countdown = self._preview = self._apply_job = None
+        self._status = None
+        self._hidden_by_us = False
+
         self.title("FakeWriter")
-        self.geometry("600x750")
-        self.resizable(False, False)
-        
-        # Icon
-        import os
+        self.geometry("980x680")
+        self.minsize(860, 560)
         if os.path.exists("assets/icon.ico"):
             self.iconbitmap("assets/icon.ico")
-        
-        # Theme
-        ctk.set_appearance_mode("Dark")
-        ctk.set_default_color_theme("blue")
-        
-        # Layout
         self.grid_columnconfigure(0, weight=1)
-        self.grid_rowconfigure(0, weight=1) # Text area
-        self.grid_rowconfigure(1, weight=0) # Settings
-        self.grid_rowconfigure(2, weight=0) # Smart Settings
-        self.grid_rowconfigure(3, weight=0) # Controls
-        self.grid_rowconfigure(4, weight=0) # Debug
-        self.grid_rowconfigure(5, weight=0) # Status bar
-        
-        # --- TEXT INPUT AREA ---
-        self.text_frame = ctk.CTkFrame(self)
-        self.text_frame.grid(row=0, column=0, sticky="nsew", padx=20, pady=(20, 10))
-        self.text_frame.grid_columnconfigure(0, weight=1)
-        self.text_frame.grid_rowconfigure(0, weight=1)
-        
-        self.text_box = ctk.CTkTextbox(self.text_frame, font=("Consolas", 12))
-        self.text_box.grid(row=0, column=0, sticky="nsew", padx=10, pady=10)
-        self.text_box.insert("0.0", "Enter text to type here...")
-        
-        # --- SETTINGS PANEL ---
-        self.settings_frame = ctk.CTkFrame(self)
-        self.settings_frame.grid(row=1, column=0, sticky="ew", padx=20, pady=10)
-        
-        # Backspace Mode
-        self.bs_label = ctk.CTkLabel(self.settings_frame, text="Backspace Mode:", font=("Segoe UI", 12, "bold"))
-        self.bs_label.grid(row=0, column=0, padx=10, pady=5, sticky="w")
-        
-        self.bs_var = tk.StringVar(value=StateManager.MODE_BACKSPACE_NATURAL)
-        self.bs_natural = ctk.CTkRadioButton(self.settings_frame, text="Natural", variable=self.bs_var, value=StateManager.MODE_BACKSPACE_NATURAL, command=self.update_settings)
-        self.bs_strict = ctk.CTkRadioButton(self.settings_frame, text="Strict", variable=self.bs_var, value=StateManager.MODE_BACKSPACE_STRICT, command=self.update_settings)
-        self.bs_autotypo = ctk.CTkRadioButton(self.settings_frame, text="Auto-Typo", variable=self.bs_var, value=StateManager.MODE_BACKSPACE_AUTOTYPO, command=self.update_settings)
-        
-        self.bs_natural.grid(row=0, column=1, padx=5, pady=5)
-        self.bs_strict.grid(row=0, column=2, padx=5, pady=5)
-        self.bs_autotypo.grid(row=0, column=3, padx=5, pady=5)
-        
-        # End Behavior
-        self.end_label = ctk.CTkLabel(self.settings_frame, text="End Behavior:", font=("Segoe UI", 12, "bold"))
-        self.end_label.grid(row=1, column=0, padx=10, pady=5, sticky="w")
-        
-        self.end_var = tk.StringVar(value=StateManager.END_BEHAVIOR_STOP)
-        self.end_stop = ctk.CTkRadioButton(self.settings_frame, text="Stop", variable=self.end_var, value=StateManager.END_BEHAVIOR_STOP, command=self.update_settings)
-        self.end_loop = ctk.CTkRadioButton(self.settings_frame, text="Loop", variable=self.end_var, value=StateManager.END_BEHAVIOR_LOOP, command=self.update_settings)
-        self.end_stop.grid(row=1, column=1, padx=5, pady=5)
-        self.end_loop.grid(row=1, column=2, padx=5, pady=5)
-        
-        # Target App
-        self.target_label = ctk.CTkLabel(self.settings_frame, text="Target App:", font=("Segoe UI", 12, "bold"))
-        self.target_label.grid(row=2, column=0, padx=10, pady=5, sticky="w")
-        
-        self.target_mode_var = tk.StringVar(value="All")
-        self.target_mode_combo = ctk.CTkComboBox(self.settings_frame, values=["All", "Whitelist", "Blacklist"], variable=self.target_mode_var, command=self.update_settings)
-        self.target_mode_combo.grid(row=2, column=1, padx=5, pady=5)
-        
-        self.target_apps_entry = ctk.CTkEntry(self.settings_frame, placeholder_text="notepad.exe, code.exe")
-        self.target_apps_entry.grid(row=2, column=2, padx=5, pady=5, sticky="ew")
-        self.settings_frame.grid_columnconfigure(2, weight=1)
-        self.target_apps_entry.bind("<FocusOut>", lambda e: self.update_settings())
+        self.grid_rowconfigure(0, weight=1)
+        self._build_left()
+        self._build_right()
+        self.widget = StatusWidget(self)
+        self._load_controls()
+        self.protocol("WM_DELETE_WINDOW", self._close)
+        self._apply()
+        self._tick()
 
-        # --- SMART SETTINGS ---
-        self.smart_frame = ctk.CTkFrame(self)
-        self.smart_frame.grid(row=2, column=0, sticky="ew", padx=20, pady=10)
-        self.smart_frame.grid_columnconfigure(1, weight=1)
+    # ---- layout ---------------------------------------------------------
+    def _build_left(self):
+        left = ctk.CTkFrame(self, fg_color="transparent")
+        left.grid(row=0, column=0, sticky="nsew", padx=(16, 8), pady=16)
+        left.grid_columnconfigure(0, weight=1)
+        left.grid_rowconfigure(1, weight=3)
+        left.grid_rowconfigure(3, weight=2)
 
-        self.stealth_var = tk.BooleanVar(value=False)
-        self.stealth_switch = ctk.CTkSwitch(self.smart_frame, text="Stealth Mode", variable=self.stealth_var, command=self.update_settings)
-        self.stealth_switch.grid(row=0, column=0, padx=10, pady=10)
+        head = ctk.CTkFrame(left, fg_color="transparent")
+        head.grid(row=0, column=0, sticky="ew", pady=(0, 6))
+        ctk.CTkLabel(head, text="Text to type", font=("Segoe UI", 14, "bold")).pack(side="left")
+        ctk.CTkButton(head, text="Open file", width=80, fg_color="#444", command=self._open).pack(side="right")
+        self.text = ctk.CTkTextbox(left, font=("Consolas", 13), wrap="word", undo=True)
+        self.text.grid(row=1, column=0, sticky="nsew")
+        self.text.bind("<<Modified>>", self._text_changed)
 
-        self.line_sync_var = tk.BooleanVar(value=False)
-        self.line_sync_switch = ctk.CTkSwitch(self.smart_frame, text="Line Sync (Enter for \\n)", variable=self.line_sync_var, command=self.update_settings)
-        self.line_sync_switch.grid(row=0, column=1, padx=10, pady=10)
+        head = ctk.CTkFrame(left, fg_color="transparent")
+        head.grid(row=2, column=0, sticky="ew", pady=(12, 6))
+        ctk.CTkLabel(head, text="Preview", font=("Segoe UI", 14, "bold")).pack(side="left")
+        self.preview_btn = ctk.CTkButton(head, text="Play", width=80, fg_color="#444", command=self._toggle_preview)
+        self.preview_btn.pack(side="right")
+        self.preview = ctk.CTkTextbox(left, font=("Consolas", 13), wrap="word", state="disabled", fg_color="#151515")
+        self.preview.grid(row=3, column=0, sticky="nsew")
 
-        self.speed_label = ctk.CTkLabel(self.smart_frame, text="Speed: 60 WPM", font=("Segoe UI", 12))
-        self.speed_label.grid(row=0, column=1, padx=(20, 10), pady=10, sticky="e")
-        
-        self.speed_slider = ctk.CTkSlider(self.smart_frame, from_=20, to=200, number_of_steps=18, command=self.update_speed_label)
-        self.speed_slider.set(60)
-        self.speed_slider.grid(row=0, column=2, padx=10, pady=10)
+        self.bar = ctk.CTkProgressBar(left, height=6)
+        self.bar.grid(row=4, column=0, sticky="ew", pady=(12, 4))
+        self.status = ctk.CTkLabel(left, text="", anchor="w", justify="left", wraplength=520)
+        self.status.grid(row=5, column=0, sticky="ew")
+        buttons = ctk.CTkFrame(left, fg_color="transparent")
+        buttons.grid(row=6, column=0, sticky="ew", pady=(6, 0))
+        buttons.grid_columnconfigure((0, 1), weight=1)
+        self.start_btn = ctk.CTkButton(buttons, height=38, command=self._start_clicked, fg_color="#1f9d67", hover_color="#187c51")
+        self.start_btn.grid(row=0, column=0, sticky="ew", padx=(0, 6))
+        ctk.CTkButton(buttons, text="Stop and rewind", height=38, fg_color="#8f2f2f", hover_color="#742626",
+                      command=self._stop).grid(row=0, column=1, sticky="ew", padx=(6, 0))
 
-        # --- CONTROLS ---
-        self.controls_frame = ctk.CTkFrame(self, fg_color="transparent")
-        self.controls_frame.grid(row=3, column=0, sticky="ew", padx=20, pady=10)
-        self.controls_frame.grid_columnconfigure((0, 1, 2), weight=1)
-        
-        self.btn_start = ctk.CTkButton(self.controls_frame, text="START (F12)", command=self.start_typing, fg_color="#2cc985", hover_color="#25a870")
-        self.btn_start.grid(row=0, column=0, padx=10, pady=10, sticky="ew")
-        
-        self.btn_pause = ctk.CTkButton(self.controls_frame, text="PAUSE", command=self.pause_typing, fg_color="#f2a900", hover_color="#c98c00")
-        self.btn_pause.grid(row=0, column=1, padx=10, pady=10, sticky="ew")
-        
-        self.btn_stop = ctk.CTkButton(self.controls_frame, text="STOP", command=self.stop_typing, fg_color="#cf3838", hover_color="#a82d2d")
-        self.btn_stop.grid(row=0, column=2, padx=10, pady=10, sticky="ew")
+    def _build_right(self):
+        self.side = ctk.CTkScrollableFrame(self, width=350)
+        self.side.grid(row=0, column=1, sticky="nsew", padx=(8, 16), pady=16)
+        self.side.grid_columnconfigure(1, weight=1)
+        self.row = 0
 
-        # --- DEBUG ---
-        self.btn_test = ctk.CTkButton(self, text="DEBUG: SELF TEST (2s delay)", command=self.run_self_test, fg_color="#555555")
-        self.btn_test.grid(row=4, column=0, padx=20, pady=5, sticky="ew")
-        
-        # --- STATUS BAR ---
-        self.status_bar = ctk.CTkLabel(self, text="Ready | Hotkey: F12 to Toggle", anchor="w", padx=10)
-        self.status_bar.grid(row=5, column=0, sticky="ew")
+        self._section("Rhythm")
+        self.drive = self._choice("Typing", ["Your keys", "Automatic"])
+        self.wpm = self._slider("Speed", 15, 160, 145, lambda v: f"{v:.0f} WPM")
+        self.pauses = self._slider("Thinking pauses", 0, 2.5, 25, lambda v: f"{v:.1f}x")
 
-        # Floating Widget
-        self.floating_widget = FloatingWidget(self)
-        self.floating_widget.withdraw() # Start hidden
-        
-        # Periodic Update
-        self.update_ui_state()
+        self._section("Imperfection")
+        self.preset = self._choice("Style", list(PRESETS), self._preset_picked)
+        self.errors = self._slider("Typos", 0, 0.15, 30, lambda v: f"{v:.1%}", self._customised)
+        self.rethink = self._slider("Restarted words", 0, 0.1, 25, lambda v: f"{v:.1%}", self._customised)
+        self.leftover = self._slider("Typos left in", 0, 0.1, 20, lambda v: "none" if v < 0.001 else f"{v:.1%}")
 
-    def update_speed_label(self, value):
-        self.speed_label.configure(text=f"Speed: {int(value)} WPM")
-        self.update_settings()
+        self._section("Keys")
+        self.backspace = self._choice("Your Backspace", ["Natural", "Strict"])
+        self.newline = self._choice("Line break", ["Enter", "Shift+Enter"])
+        self.line_sync = self._switch("Only Enter makes a line break")
+        self.loop = self._switch("Start over at the end")
+        self.hotkey = self._menu("Hotkey", list(win32.HOTKEYS))
 
-    def update_settings(self, *args):
-        self.state_manager.backspace_mode = self.bs_var.get()
-        self.state_manager.end_behavior = self.end_var.get()
-        self.state_manager.target_app_mode = self.target_mode_var.get()
-        self.state_manager.stealth_mode = self.stealth_var.get()
-        self.state_manager.line_sync = self.line_sync_var.get()
-        self.state_manager.typing_speed_wpm = int(self.speed_slider.get())
-        
-        apps_str = self.target_apps_entry.get()
-        self.state_manager.target_apps = [s.strip() for s in apps_str.split(",") if s.strip()]
+        self._section("Where")
+        self.lock_window = self._switch("Stay in the window where I start")
+        self.app_mode = self._choice("Apps", ["All", "Only", "Except"])
+        self.apps = ctk.CTkEntry(self.side, placeholder_text="notepad.exe, code.exe")
+        self.apps.grid(row=self.row, column=0, columnspan=2, sticky="ew", padx=8, pady=4)
+        self.apps.bind("<KeyRelease>", lambda e: self._changed())
+        self.row += 1
 
-    def run_self_test(self):
-        """Sends 'Test' to active window after 2 seconds."""
-        def task():
-            time.sleep(2)
-            from core.character_injector import send_unicode_char
-            for c in "Self Test Working!":
-                send_unicode_char(c)
-                time.sleep(0.01)
-        
-        threading.Thread(target=task, daemon=True).start()
+        self._section("Invisibility")
+        self.widget_mode = self._choice("Status widget", ["Full", "Dot", "Off"])
+        self.hide_window = self._switch("Hide this window while typing")
+        self.hide_capture = self._switch("Leave out of recordings and shares")
 
-    def start_typing(self):
-        text = self.text_box.get("0.0", "end-1c")
-        if not text.strip():
+    def _section(self, title):
+        ctk.CTkLabel(self.side, text=title, font=("Segoe UI", 14, "bold")).grid(
+            row=self.row, column=0, columnspan=2, sticky="w", padx=8, pady=(14 if self.row else 2, 2))
+        self.row += 1
+
+    def _place(self, label, control):
+        ctk.CTkLabel(self.side, text=label).grid(row=self.row, column=0, sticky="w", padx=8, pady=4)
+        control.grid(row=self.row, column=1, sticky="e", padx=8, pady=4)
+        self.row += 1
+        return control
+
+    def _choice(self, label, values, command=None):
+        return self._place(label, ctk.CTkSegmentedButton(self.side, values=values, command=command or self._changed))
+
+    def _menu(self, label, values):
+        return self._place(label, ctk.CTkOptionMenu(self.side, values=values, width=120, command=self._changed))
+
+    def _switch(self, label):
+        s = ctk.CTkSwitch(self.side, text=label, command=self._changed)
+        s.grid(row=self.row, column=0, columnspan=2, sticky="w", padx=8, pady=4)
+        self.row += 1
+        return s
+
+    def _slider(self, label, lo, hi, steps, fmt, command=None):
+        box = ctk.CTkFrame(self.side, fg_color="transparent")
+        value = ctk.CTkLabel(box, width=62, anchor="e")
+        slider = ctk.CTkSlider(box, from_=lo, to=hi, number_of_steps=steps, width=125)
+        slider.pack(side="left")
+        value.pack(side="left")
+
+        def put(v):
+            slider.set(v)
+            value.configure(text=fmt(v))
+
+        def moved(v):
+            value.configure(text=fmt(v))
+            (command or self._changed)()
+
+        slider.configure(command=moved)
+        slider.put = put
+        self._place(label, box)
+        return slider
+
+    # ---- settings <-> controls ------------------------------------------
+    def _load_controls(self):
+        c, s, p = self.cfg, self.cfg.settings, self.cfg.settings.profile
+        self.drive.set("Automatic" if s.drive == AUTO else "Your keys")
+        self.wpm.put(p.wpm)
+        self.pauses.put(p.pauses)
+        if c.preset in PRESETS:
+            self.preset.set(c.preset)
+        self.errors.put(p.error_rate)
+        self.rethink.put(p.rethink)
+        self.leftover.put(p.leftover)
+        self.backspace.set(s.backspace)
+        self.newline.set("Shift+Enter" if s.soft_newline else "Enter")
+        self.hotkey.set(c.hotkey if c.hotkey in win32.HOTKEYS else "F12")
+        self.app_mode.set(s.app_mode)
+        if s.apps:
+            self.apps.insert(0, ", ".join(map(str, s.apps)))
+        self.widget_mode.set(c.widget)
+        for switch, on in ((self.line_sync, s.line_sync), (self.loop, s.loop), (self.lock_window, s.lock_window),
+                           (self.hide_window, c.hide_window), (self.hide_capture, c.hide_capture)):
+            switch.select() if on else switch.deselect()
+
+    def _preset_picked(self, name):
+        self.errors.put(PRESETS[name]["error_rate"])
+        self.rethink.put(PRESETS[name]["rethink"])
+        self.pauses.put(PRESETS[name]["pauses"])
+        self.leftover.put(PRESETS[name]["leftover"])
+        self._changed()
+
+    def _customised(self, *_):
+        self.preset.set("")
+        self._changed()
+
+    def _changed(self, *_):
+        if self._apply_job:
+            self.after_cancel(self._apply_job)
+        self._apply_job = self.after(150, self._apply)
+
+    def _profile(self):
+        return Profile(wpm=round(self.wpm.get()), error_rate=round(self.errors.get(), 4),
+                       rethink=round(self.rethink.get(), 4), pauses=round(self.pauses.get(), 2),
+                       leftover=round(self.leftover.get(), 4))
+
+    def _apply(self):
+        self._apply_job = None
+        c = self.cfg
+        c.settings = Settings(
+            profile=self._profile(), drive=AUTO if self.drive.get() == "Automatic" else KEYS,
+            backspace=self.backspace.get(), line_sync=bool(self.line_sync.get()),
+            soft_newline=self.newline.get() == "Shift+Enter", loop=bool(self.loop.get()),
+            lock_window=bool(self.lock_window.get()), app_mode=self.app_mode.get(),
+            apps=[a.strip() for a in self.apps.get().split(",") if a.strip()])
+        c.preset, c.hotkey, c.widget = self.preset.get(), self.hotkey.get(), self.widget_mode.get()
+        c.hide_window, c.hide_capture = bool(self.hide_window.get()), bool(self.hide_capture.get())
+        self.engine.update_settings(c.settings)
+        if self.hook:
+            self.hook.hotkey = c.hotkey
+        self.update_idletasks()
+        for hwnd in (win32.root_hwnd(self.winfo_id()), self.widget.hwnd):
+            win32.hide_from_capture(hwnd, c.hide_capture)
+        try:
+            config.save(c)
+        except OSError as e:
+            self.engine.error = f"Settings were not saved: {e}"
+        self._status = None
+
+    # ---- text and preview -----------------------------------------------
+    def _text_changed(self, _=None):
+        if self.text.edit_modified():
+            self.text.edit_modified(False)
+            self.engine.set_text(self.text.get("1.0", "end-1c"))
+
+    def _open(self):
+        path = filedialog.askopenfilename(filetypes=[("Text", "*.txt *.md"), ("All files", "*.*")])
+        if path:
+            try:
+                with open(path, encoding="utf-8-sig") as fh:
+                    content = fh.read()
+            except (OSError, UnicodeDecodeError) as e:
+                self.engine.error = f"Could not open the file: {e}"
+                return
+            self.text.delete("1.0", "end")
+            self.text.insert("1.0", content)
+
+    def _toggle_preview(self):
+        if self._preview:
+            self.after_cancel(self._preview)
+            self._preview = None
+            self.preview_btn.configure(text="Play")
             return
-            
-        self.state_manager.set_text_queue([text])
-        self.state_manager.set_active(True)
-        self.update_settings()
+        text = self.text.get("1.0", "end-1c")[:1500] or \
+            "This is how the current settings look. Small slips happen, and most of them get fixed right away."
+        self.preview.configure(state="normal")
+        self.preview.delete("1.0", "end")
+        self.preview.configure(state="disabled")
+        self.preview_btn.configure(text="Stop")
+        self._preview_step(iter(plan(text, 0, self._profile())), None)
 
-    def pause_typing(self):
-        self.state_manager.toggle_active()
+    def _preview_step(self, actions, action):
+        if action:
+            self.preview.configure(state="normal")
+            if action.kind == CHAR:
+                self.preview.insert("end-1c", action.char)
+            else:
+                self.preview.delete("end-2c", "end-1c")
+            self.preview.configure(state="disabled")
+            self.preview.see("end")
+        following = next(actions, None)
+        if following is None:
+            self._preview = None
+            self.preview_btn.configure(text="Play")
+            return
+        self._preview = self.after(max(1, int(following.gap * 1000)), self._preview_step, actions, following)
 
-    def stop_typing(self):
-        self.state_manager.set_active(False)
-        self.state_manager.reset_progress()
+    # ---- controls -------------------------------------------------------
+    def hotkey_pressed(self, modifier):
+        """Runs on the hook thread: only take note, the window thread does the work."""
+        hwnd, _, ours = win32.foreground()
+        self._hotkeys.put((modifier, None if ours else hwnd))
 
-    def update_ui_state(self):
-        status = self.state_manager.status
-        self.status_bar.configure(text=f"Status: {status} | Hotkey: F12 to Toggle")
-        
-        if status == StateManager.STATUS_ACTIVE:
-            self.btn_start.configure(state="disabled")
-            self.btn_pause.configure(state="normal", text="PAUSE")
-            self.btn_stop.configure(state="normal")
-            if not self.state_manager.stealth_mode:
-                self.floating_widget.deiconify()
-        elif status == StateManager.STATUS_PAUSED:
-            self.btn_start.configure(state="normal", text="RESUME")
-            self.btn_pause.configure(state="normal", text="RESUME")
-            self.btn_stop.configure(state="normal")
-            if not self.state_manager.stealth_mode:
-                self.floating_widget.deiconify()
-        else: # Inactive or Done
-            self.btn_start.configure(state="normal", text="START (F12)")
-            self.btn_pause.configure(state="disabled", text="PAUSE")
-            self.btn_stop.configure(state="disabled")
-            self.floating_widget.withdraw()
-            
-        self.after(200, self.update_ui_state)
+    def _start_clicked(self):
+        if self._countdown:
+            self.after_cancel(self._countdown)
+            self._countdown = self._status = None
+        elif self.engine.status == ACTIVE:
+            self.engine.pause()
+        elif self.engine.source:
+            self._count(COUNTDOWN)
+
+    def _count(self, n):
+        if n:
+            self.start_btn.configure(text=f"Click the target window... {n}")
+            self._countdown = self.after(1000, self._count, n - 1)
+            return
+        self._countdown = self._status = None
+        hwnd, _, ours = win32.foreground()
+        self.engine.start(None if ours else hwnd)
+
+    def _stop(self):
+        if self._countdown:
+            self.after_cancel(self._countdown)
+            self._countdown = None
+        self.engine.reset()
+        self._status = None
+
+    def _show(self, on):
+        self._hidden_by_us = not on
+        if on:
+            self.deiconify()
+            self.lift()
+        else:
+            self.withdraw()
+
+    def _tick(self):
+        while not self._hotkeys.empty():
+            modifier, hwnd = self._hotkeys.get()
+            if modifier == "ctrl":
+                self._stop()
+            elif modifier == "shift":
+                self._show(self.state() == "withdrawn")
+            else:
+                self.engine.toggle(hwnd)
+        self._refresh()
+        self.after(30, self._tick)
+
+    def _refresh(self):
+        e = self.engine
+        done, total = e.progress()
+        state = (e.status, done, total, e.error)
+        if state == self._status:
+            return
+        was = self._status[0] if self._status else None
+        self._status = state
+        key = self.cfg.hotkey
+        if not self._countdown:
+            self.start_btn.configure(text={ACTIVE: "Pause", PAUSED: "Resume in 3 s", DONE: "Again in 3 s"}.get(
+                e.status, "Start in 3 s"))
+        self.bar.set(done / total if total else 0)
+        self.bar.configure(progress_color=COLORS[e.status])
+        self.status.configure(text=e.error or (
+            f"{e.status}, {done} of {total} characters.  {key}: start/pause   Ctrl+{key}: stop   Shift+{key}: show/hide"))
+        self.widget.show(self.cfg.widget, e.status, done, total, e.upcoming())
+        if self.cfg.hide_window and was != e.status:
+            if e.status == ACTIVE:
+                self._show(False)
+            elif self._hidden_by_us and e.error:
+                self._show(True)
+
+    def _close(self):
+        self._apply()
+        self.destroy()

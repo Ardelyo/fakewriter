@@ -1,169 +1,77 @@
 # FakeWriter
 
-FakeWriter is a Windows desktop tool that intercepts physical keystrokes and replaces them with characters from a pre-loaded text buffer. It uses a low-level keyboard hook to suppress real input and injects substituted characters through the Windows `SendInput` API. The typing output is deliberately paced and randomized to resemble natural human composition.
-
-Built with Python and CustomTkinter. Requires administrative privileges.
-
----
-
-## How It Works
-
-When active, FakeWriter installs a global `WH_KEYBOARD_LL` hook that captures every physical keypress before it reaches the target application. Each captured key is silently discarded and replaced with the next character from your prepared text. The injection timing is varied per-character to avoid the mechanical uniformity of pasted or scripted text.
-
-The result: it looks like you are typing the prepared text naturally, in real time, keystroke by keystroke.
+Prepare a text, then press any keys: the prepared text appears instead, one character per press, with the slips, corrections and uneven rhythm of a real person. It can also type by itself.
 
 ```
-Physical input:    a  s  d  f  g  h  j  k  l  ...
-Injected output:   T  h  e     q  u  i  c  k  ...
+You press:   a s d f g h j k l
+Appears:     T h e   q u i c k
 ```
 
----
+Windows 10 or later, Python 3.10+. Built with CustomTkinter; everything else talks to Windows directly.
 
-## Features
+## Run
 
-**Keystroke Interception**
-Global low-level keyboard hook captures and suppresses physical input across all applications. Replacement characters are injected via the Win32 `SendInput` API with full Unicode support, including non-Latin scripts and emoji.
+Double-click `run.bat`. The first run sets up `.venv`. Or:
 
-**Variable Typing Speed**
-Base speed is adjustable from 20 to 200 words per minute. Each character delay is randomized by ±30% around the base interval to break up rhythmic patterns.
+```
+python -m venv .venv
+.venv\Scripts\python -m pip install -r requirements.txt
+.venv\Scripts\python main.py
+```
 
-**Natural Pauses**
-The engine introduces longer pauses after periods, commas, paragraph breaks, and other punctuation to mimic the cadence of someone composing text rather than copying it.
+Administrator rights are only needed when the *target* app itself runs as administrator.
 
-**Typo Simulation**
-When enabled, the auto-typo system occasionally injects an incorrect character chosen from physically adjacent keys on a QWERTY layout. After a brief delay, it sends backspace events and retypes the correct character. The frequency is configurable.
+## Use
 
-**Backspace Handling**
-Two modes are available:
-- *Natural* — Physical backspace rewinds the internal pointer by one position, so you can "undo" the last injected character and re-trigger it on the next keypress.
-- *Strict* — Backspace is intercepted and discarded. The buffer only moves forward.
+1. Paste or open a text. **Play** previews how it will look with the current settings.
+2. Click into the target window and press **F12**.
+3. Type anything.
 
-**Application Targeting**
-Restrict operation to specific processes (whitelist mode) or exclude specific processes and run everywhere else (blacklist mode). Process matching is done by executable name using `psutil`.
-
-**Stealth Mode**
-Hides the floating status indicator and all visible UI elements. The application continues running in the background and responds to the global hotkey.
-
-**Global Hotkey**
-Press `F12` at any time to toggle the faker between active and paused states without switching windows.
-
----
-
-## Requirements
-
-- Windows 10 or later
-- Python 3.10+
-- Administrative privileges (required for global keyboard hooks and cross-process input injection)
-
-### Dependencies
-
-| Package | Purpose |
+| Key | Does |
 |---|---|
-| [customtkinter](https://github.com/TomSchimansky/CustomTkinter) | GUI framework |
-| [keyboard](https://github.com/boppreh/keyboard) | Low-level keyboard hooking |
-| [psutil](https://github.com/giampaolo/psutil) | Process enumeration for app targeting |
+| F12 | Start / pause (the key can be changed) |
+| Ctrl+F12 | Stop and rewind |
+| Shift+F12 | Show / hide the window |
 
-All dependencies are listed in `requirements.txt`.
+Arrows, Esc, F-keys, Shift and shortcuts such as Ctrl+C keep working and never use up text. Extra presses after the end are swallowed until you pause for about a second, so nothing stray lands in the document.
 
----
+## Settings
 
-## Installation
+**Rhythm.** *Your keys*: your own rhythm leads and the speed setting is only a ceiling. *Automatic*: types alone at the set WPM, corrections and pauses included. Real speed lands slightly below the setting.
 
-Clone the repository and install dependencies:
+**Imperfection.** Clean, Careful, Natural, Sloppy, or your own mix:
 
-```bash
-git clone https://github.com/yourusername/fakewriter.git
-cd fakewriter
-pip install -r requirements.txt
-```
+- slips: neighbouring key, swapped letters, doubled letter, skipped letter, missed capital
+- noticed at once or a few letters later, then erased and retyped
+- words started, deleted and started again
+- slower same-finger reaches, capitals and symbols; pauses after punctuation and paragraphs; speed that drifts
+- *Typos left in* keeps a few unfixed. With it at "none", the result is always exactly your text.
 
-Optionally, generate the application icon:
+**Keys.** Your own Backspace really deletes, and typing continues from there (*Natural*), or is ignored (*Strict*). Use Shift+Enter for chat apps where Enter sends.
 
-```bash
-python create_icon.py
-```
+**Where.** By default typing stays in the window where it started. Apps can also be allowed or excluded by name.
 
----
+**Invisibility.** Status widget as pill, dot or off; hide the main window while typing; leave FakeWriter's windows out of recordings and screen shares.
 
-## Usage
+Settings are saved in `%APPDATA%\FakeWriter`. The text is not saved.
 
-**1. Launch as Administrator**
+## Limits
 
-```bash
-python main.py
-```
+- "Invisible" means not visible on screen. The process is listed in Task Manager, and Windows marks the keystrokes as injected, which other software can read.
+- Autocorrect, auto-indent and auto-closing brackets in the target app can change the result. Turn them off there.
+- Games, virtual machines and remote desktops may ignore injected keys.
 
-Right-click your terminal or IDE and select "Run as administrator," or launch from an elevated command prompt. Without admin privileges, the keyboard hook will not function in most applications.
-
-**2. Load your text**
-
-Paste or type the text you want to output into the main text area.
-
-**3. Configure settings**
-
-Set your desired WPM, backspace mode, typo frequency, and application targeting rules.
-
-**4. Start the engine**
-
-Click **Start**. The engine is now armed but paused.
-
-**5. Activate**
-
-Switch to your target application and press `F12`. The status indicator will show that the faker is active.
-
-**6. Type**
-
-Press any keys on your keyboard. Each keypress will produce the next character from your loaded text instead of the key you pressed.
-
-Press `F12` again to pause. Click **Stop** in the main window to fully disengage the hook.
-
----
-
-## Configuration
-
-| Option | Description | Default |
-|---|---|---|
-| WPM Speed | Base typing speed in words per minute. Range: 20–200. | 80 |
-| Human Variance | Randomization applied to each character delay (±%). | 30% |
-| Backspace Mode | `Natural` (rewinds pointer) or `Strict` (blocks backspace). | Natural |
-| Auto-Typo | Enable proximity-based typo injection with automatic correction. | Off |
-| Typo Frequency | Approximate percentage of characters that trigger a typo. | 3% |
-| Target Mode | `All Apps`, `Whitelist`, or `Blacklist`. | All Apps |
-| Target Processes | Comma-separated list of executable names (e.g., `notepad.exe, chrome.exe`). | — |
-| Stealth Mode | Hide the floating status widget. | Off |
-
----
-
-## Project Structure
+## Code
 
 ```
-fakewriter/
-├── main.py              # Entry point
-├── core/
-│   ├── hook.py           # Keyboard hook installation and management
-│   ├── injector.py       # SendInput wrapper for character injection
-│   ├── engine.py         # Typing engine (timing, pauses, typo logic)
-│   └── process.py        # Application targeting and process detection
-├── gui/
-│   ├── app.py            # Main application window
-│   └── status.py         # Floating status indicator widget
-├── assets/
-│   └── icon.ico          # Application icon
-├── create_icon.py        # Icon generation script
-├── requirements.txt
-├── LICENSE
-└── README.md
+core/humanizer.py   text -> human keystrokes (pure logic)
+core/engine.py      typing session: progress, Backspace, targeting
+core/win32.py       keyboard hook, key injection, window flags
+core/config.py      saved settings
+gui/                main window and status widget
+tests/test_core.py  python -m pytest -n 4   (needs requirements-dev.txt)
+tests/live_check.py real hook and keys in its own test window
 ```
-
----
-
-## Known Limitations
-
-- **Windows only.** The application depends on Win32 APIs (`SetWindowsHookEx`, `SendInput`) and will not function on macOS or Linux.
-- **Admin required.** Without elevated privileges, the low-level hook cannot intercept input directed at higher-integrity processes.
-- **Gaming / anti-cheat software** may conflict with or block the keyboard hook.
-- **Remote desktop sessions** may not forward low-level hooks correctly depending on the client configuration.
-- **Some applications** with their own low-level input handling (certain game engines, VM software) may not receive injected input reliably.
 
 ---
 
@@ -175,4 +83,4 @@ FakeWriter is a technical demonstration of low-level input handling on Windows. 
 
 ## License
 
-Released under the [MIT License](LICENSE).
+Released under the MIT License.
